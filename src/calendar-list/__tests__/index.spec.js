@@ -1,4 +1,5 @@
 import React from 'react';
+import {render} from '@testing-library/react-native';
 import CalendarList from '../index';
 import {CalendarListDriver} from '../driver';
 //@ts-expect-error
@@ -144,5 +145,25 @@ describe('CalendarList', () => {
     //     expect(driver.getStaticHeaderTitle()).toBe(getMonthTitle(NEXT_MONTH));
     //   });
     // });
+  });
+
+  describe('Theme', () => {
+    const getListStyle = getByTestId => getByTestId(`${testIdCalendarList}.list`).props.style[0];
+
+    it('should update styles when the theme changes', () => {
+      const {getByTestId, update} = render(<TestCase theme={{calendarBackground: '#FFFFFF'}}/>);
+      expect(getListStyle(getByTestId)).toEqual(expect.objectContaining({backgroundColor: '#FFFFFF'}));
+
+      update(<TestCase theme={{calendarBackground: '#000000'}}/>);
+      expect(getListStyle(getByTestId)).toEqual(expect.objectContaining({backgroundColor: '#000000'}));
+    });
+
+    it('should keep the same stylesheet reference when re-rendering with the same theme', () => {
+      const {getByTestId, update} = render(<TestCase theme={{calendarBackground: '#000000'}}/>);
+      const styleBefore = getListStyle(getByTestId);
+
+      update(<TestCase theme={{calendarBackground: '#000000'}}/>);
+      expect(getListStyle(getByTestId)).toBe(styleBefore);
+    });
   });
 });

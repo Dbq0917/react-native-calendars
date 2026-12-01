@@ -1,7 +1,7 @@
 import React from 'react';
 import {advanceTo/* , clear */} from 'jest-date-mock';
 // import {waitFor} from '@testing-library/react-native';
-import {getDaysArray, partial} from '../../testUtils';
+import {getDaysArray, partial, extractStyles} from '../../testUtils';
 import {CalendarDriver} from '../driver';
 import Calendar from '..';
 
@@ -328,6 +328,30 @@ describe('Calendar', () => {
         expect(drv.getHeader().getLeftArrow().children[0]).toEqual('left');
         expect(drv.getHeader().getRightArrow().children[0]).toBe('right');
       });
+    });
+  });
+
+  describe('Theme', () => {
+    const getContainerStyle = drv => extractStyles(drv.renderTree.getByTestId(TEST_ID));
+    const getDayTextStyle = (drv, dayDate) => extractStyles(drv.renderTree.getByTestId(`${TEST_ID}.day_${dayDate}.text`));
+
+    it('should update styles when the theme changes', () => {
+      const drv = new CalendarDriver(<Calendar {...props} theme={{calendarBackground: '#FFFFFF', dayTextColor: '#2d4150'}}/>);
+      expect(getContainerStyle(drv)).toEqual(partial({backgroundColor: '#FFFFFF'}));
+      expect(getDayTextStyle(drv, '2020-04-09')).toEqual(partial({color: '#2d4150'}));
+
+      drv.renderTree.update(<Calendar {...props} theme={{calendarBackground: '#000000', dayTextColor: '#EEEEEE'}}/>);
+      expect(getContainerStyle(drv)).toEqual(partial({backgroundColor: '#000000'}));
+      expect(getDayTextStyle(drv, '2020-04-09')).toEqual(partial({color: '#EEEEEE'}));
+    });
+
+    it('should keep the same stylesheet reference when re-rendering with the same theme', () => {
+      const drv = new CalendarDriver(<Calendar {...props} theme={{calendarBackground: '#000000'}}/>);
+      const getCachedContainerStyle = () => drv.renderTree.getByTestId(TEST_ID).props.style[0];
+      const styleBefore = getCachedContainerStyle();
+
+      drv.renderTree.update(<Calendar {...props} theme={{calendarBackground: '#000000'}}/>);
+      expect(getCachedContainerStyle()).toBe(styleBefore);
     });
   });
 
