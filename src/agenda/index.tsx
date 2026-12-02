@@ -1,7 +1,6 @@
 import isFunction from 'lodash/isFunction';
 import PropTypes from 'prop-types';
 import XDate from 'xdate';
-import memoize from 'memoize-one';
 
 import React, {Component} from 'react';
 import {
@@ -15,12 +14,13 @@ import {
 } from 'react-native';
 
 import {extractCalendarListProps, extractReservationListProps} from '../componentUpdater';
-import {xdateToData, toMarkingFormat} from '../interface';
+import {xdateToData} from '../interface';
 import {sameDate, sameMonth} from '../dateutils';
 import {AGENDA_CALENDAR_KNOB} from '../testIDs';
 import {VelocityTracker} from '../velocityTracker';
 import {DateData, AgendaSchedule} from '../types';
 import {getCalendarDateString} from '../services';
+import {markingIndex} from '../utils/markingIndex';
 import styleConstructor from './style';
 import WeekDaysNames from '../commons/WeekDaysNames';
 import CalendarList, {CalendarListProps, CalendarListImperativeMethods} from '../calendar-list';
@@ -236,21 +236,15 @@ export default class Agenda extends Component<AgendaProps, State> {
     this.props.onDayPress?.(xdateToData(day));
   }
 
-  generateMarkings = memoize((selectedDay, markedDates, items) => {
-    if (!markedDates) {
-      markedDates = {};
-      if (items) {
-        Object.keys(items).forEach(key => {
-          if (items[key] && items[key].length) {
-            markedDates[key] = {marked: true};
-          }
-        });
-      }
-    }
-
-    const key = toMarkingFormat(selectedDay);
-    return {...markedDates, [key]: {...(markedDates[key] || {}), ...{selected: true}}};
-  });
+  /**
+   * Build the markings for the current selected day through the shared,
+   * content-keyed marking index. Unlike the previous reference-based memo,
+   * mutating the same `markedDates`/`items` object in place changes the
+   * content key and forces a rebuild.
+   */
+  generateMarkings(selectedDay: XDate, markedDates?: AgendaProps['markedDates'], items?: AgendaSchedule) {
+    return markingIndex.getMarkings(selectedDay, markedDates, items);
+  }
 
   onScrollPadLayout = () => {
     // When user touches knob, the actual component that receives touch events is a ScrollView.

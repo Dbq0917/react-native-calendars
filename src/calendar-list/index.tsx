@@ -10,6 +10,7 @@ import {page, sameDate, sameMonth} from '../dateutils';
 import constants from '../commons/constants';
 import {useDidUpdate} from '../hooks';
 import {ContextProp} from '../types';
+import {markingIndex} from '../utils/markingIndex';
 import styleConstructor from './style';
 import Calendar, {CalendarProps} from '../calendar';
 import CalendarListItem from './item';
@@ -213,13 +214,7 @@ const CalendarList = (props: CalendarListProps & ContextProp, ref: any) => {
   }, [currentMonth, scrollToMonth]);
 
   const getMarkedDatesForItem = useCallback((item?: XDate) => {
-    if (markedDates && item) {
-      for (const [key, _] of Object.entries(markedDates)) {
-        if (sameMonth(new XDate(key), new XDate(item))) {
-          return markedDates;
-        }
-      }
-    }
+    return markingIndex.getMarkingsForMonth(item, markedDates);
   }, [markedDates]);
 
   const getItemLayout = useCallback((_: ArrayLike<XDate> | undefined | null, index: number) => {
