@@ -19,22 +19,32 @@ interface UseTimelinePagesProps {
 }
 
 const UseTimelinePages = ({date, listRef, numberOfDays, shouldFixRTL}: UseTimelinePagesProps) => {
-  const pagesRef = useRef(
-    times(PAGES_COUNT, i => {
-      return generateDay(date, numberOfDays * (i - Math.floor(PAGES_COUNT / 2)));
-    })
-  );
+  const dateRef = useRef(date);
+  const numberOfDaysRef = useRef(numberOfDays);
+  const resetGenerationRef = useRef(0);
+
+  useEffect(() => {
+    dateRef.current = date;
+  }, [date]);
+
+  const buildPages = useCallback((centerDate: string, span: number) => {
+    return times(PAGES_COUNT, index => {
+      return generateDay(centerDate, span * (index - Math.floor(PAGES_COUNT / 2)));
+    });
+  }, []);
+
+  const pagesRef = useRef(buildPages(date, numberOfDays));
 
   const [pages, setPages] = useState<string[]>(pagesRef.current);
   const shouldResetPages = useRef(false);
 
   useEffect(() => {
-    const updatedDays = times(PAGES_COUNT, i => {
-      return generateDay(date, numberOfDays * (i - Math.floor(PAGES_COUNT / 2)));
-    });
+    numberOfDaysRef.current = numberOfDays;
+    resetGenerationRef.current++;
+    const updatedDays = buildPages(dateRef.current, numberOfDays);
     pagesRef.current = updatedDays;
     setPages(updatedDays);
-  }, [numberOfDays]);
+  }, [numberOfDays, buildPages]);
 
   const isOutOfRange = useCallback((index: number) => {
     return !inRange(index, 0, PAGES_COUNT);
@@ -48,14 +58,23 @@ const UseTimelinePages = ({date, listRef, numberOfDays, shouldFixRTL}: UseTimeli
     return !inRange(index, 1, PAGES_COUNT - 1);
   }, []);
 
-  const scrollToPage = (pageIndex: number) => {
-    listRef.current?.scrollToOffset(shouldFixRTL ? ((PAGES_COUNT - 1 - pageIndex) * constants.screenWidth) : (pageIndex * constants.screenWidth), 0, false);
-  };
+  const scrollToPage = useCallback(
+    (pageIndex: number) => {
+      listRef.current?.scrollToOffset(
+        shouldFixRTL ? (PAGES_COUNT - 1 - pageIndex) * constants.screenWidth : pageIndex * constants.screenWidth,
+        0,
+        false
+      );
+    },
+    [listRef, shouldFixRTL]
+  );
 
-  const resetPages = (date: string) => {
-    pagesRef.current = times(PAGES_COUNT, i => {
-      return generateDay(date, numberOfDays * (i - Math.floor(PAGES_COUNT / 2)));
-    });
+  const rebuildPages = (centerDate: string, generation: number) => {
+    if (generation !== resetGenerationRef.current) {
+      return;
+    }
+
+    pagesRef.current = buildPages(centerDate, numberOfDaysRef.current);
     setPages(pagesRef.current);
 
     setTimeout(() => {
@@ -64,10 +83,42 @@ const UseTimelinePages = ({date, listRef, numberOfDays, shouldFixRTL}: UseTimeli
     }, 0);
   };
 
+  const rebuildPagesRef = useRef(rebuildPages);
+  rebuildPagesRef.current = rebuildPages;
+
+  const rebuildPagesDebounce = useRef(
+    debounce((centerDate: string, generation: number) => rebuildPagesRef.current(centerDate, generation), 500, {
+      leading: false,
+      trailing: true
+    })
+  );
+
+  useEffect(() => () => rebuildPagesDebounce.current.cancel(), []);
+
+  const resetPages = useCallback(
+    (centerDate: string) => {
+      rebuildPagesDebounce.current.cancel();
+      dateRef.current = centerDate;
+      rebuildPages(centerDate, resetGenerationRef.current);
+    },
+    [buildPages, scrollToPage]
+  );
+
+  const resetPagesDebounce = useCallback((centerDate: string) => {
+    dateRef.current = centerDate;
+    const generation = ++resetGenerationRef.current;
+    rebuildPagesDebounce.current(centerDate, generation);
+  }, []);
+
+  const cancelPendingReset = useCallback(() => {
+    rebuildPagesDebounce.current.cancel();
+  }, []);
+
   return {
-    resetPages: useCallback(resetPages, []),
-    resetPagesDebounce: useCallback(debounce(resetPages, 500, {leading: false, trailing: true}), []),
-    scrollToPage: useCallback(scrollToPage, []),
+    resetPages,
+    resetPagesDebounce,
+    cancelPendingReset,
+    scrollToPage,
     scrollToPageDebounce: useCallback(debounce(scrollToPage, 250, {leading: false, trailing: true}), []),
     pagesRef,
     pages,

@@ -57,8 +57,16 @@ const TimelineList = (props: TimelineListProps) => {
   const prevDate = useRef(date);
   const [timelineOffset, setTimelineOffset] = useState();
 
-  const {pages, pagesRef, resetPages, resetPagesDebounce, scrollToPageDebounce, shouldResetPages, isOutOfRange} =
-    useTimelinePages({date, listRef, numberOfDays, shouldFixRTL});
+  const {
+    pages,
+    pagesRef,
+    resetPages,
+    resetPagesDebounce,
+    cancelPendingReset,
+    scrollToPageDebounce,
+    shouldResetPages,
+    isOutOfRange
+  } = useTimelinePages({date, listRef, numberOfDays, shouldFixRTL});
 
   const scrollToCurrentDate = useCallback((date: string) => {
     const datePageIndex = pagesRef.current.indexOf(date);
@@ -85,24 +93,24 @@ const TimelineList = (props: TimelineListProps) => {
 
   const onScroll = useCallback(() => {
     if (shouldResetPages.current) {
-      resetPagesDebounce.cancel();
+      cancelPendingReset();
     }
-  }, []);
+  }, [cancelPendingReset]);
 
   const onMomentumScrollEnd = useCallback(() => {
     if (shouldResetPages.current) {
       resetPagesDebounce(prevDate.current);
     }
-  }, []);
+  }, [resetPagesDebounce]);
 
   const onPageChange = useCallback(
     throttle((pageIndex: number) => {
-      const newDate = pages[shouldFixRTL ? pageIndex - 1 : pageIndex];
+      const newDate = pagesRef.current[shouldFixRTL ? pageIndex - 1 : pageIndex];
       if (newDate !== prevDate.current) {
         setDate(newDate, UpdateSources.LIST_DRAG);
       }
     }, 0),
-    [pages, shouldFixRTL]
+    [pagesRef, shouldFixRTL]
   );
 
   const onReachNearEdge = useCallback(() => {
