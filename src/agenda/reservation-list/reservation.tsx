@@ -15,6 +15,8 @@ import {Theme, AgendaEntry} from '../../types';
 export interface ReservationProps {
   date?: XDate;
   item?: AgendaEntry;
+  /** Stable row key used by the reservation list */
+  rowKey?: string;
   /** Specify theme properties to override specific styles for item's parts. Default = {} */
   theme?: Theme;
   /** specify your item comparison function for increased performance */
@@ -49,6 +51,10 @@ class Reservation extends Component<ReservationProps> {
   }
 
   shouldComponentUpdate(nextProps: ReservationProps) {
+    if (this.props.rowKey !== nextProps.rowKey) {
+      return true;
+    }
+
     const d1 = this.props.date;
     const d2 = nextProps.date;
     const r1 = this.props.item;

@@ -11,6 +11,14 @@ import {toMarkingFormat} from '../../interface';
 import styleConstructor from './style';
 import Reservation, {ReservationProps} from './reservation';
 import {AgendaEntry, AgendaSchedule, DayAgenda} from '../../types';
+import {
+  attachRowKeys,
+  findFirstRowIndexForDay,
+  findRowIndexByKey,
+  getRowDay,
+  getRowKey,
+  ReservationRow
+} from './utils';
 
 
 export type ReservationListProps = ReservationProps & {
@@ -49,7 +57,7 @@ export type ReservationListProps = ReservationProps & {
 };
 
 interface State {
-  reservations: DayAgenda[];
+  reservations: ReservationRow[];
 }
 
 class ReservationList extends Component<ReservationListProps, State> {
@@ -82,7 +90,9 @@ class ReservationList extends Component<ReservationListProps, State> {
   };
 
   private style: {[key: string]: ViewStyle | TextStyle};
-  private heights: number[];
+  private heights: {[key: string]: number};
+  private layoutVersion: number;
+  private currentScrollOffset: number;
   private selectedDay?: XDate;
   private scrollOver: boolean;
   private list: React.RefObject<FlatList> = React.createRef();
@@ -97,7 +107,9 @@ class ReservationList extends Component<ReservationListProps, State> {
       reservations: []
     };
 
-    this.heights = [];
+    this.heights = {};
+    this.layoutVersion = 0;
+    this.currentScrollOffset = 0;
     this.selectedDay = props.selectedDay;
     this.scrollOver = true;
   }
@@ -107,36 +119,59 @@ class ReservationList extends Component<ReservationListProps, State> {
   }
 
   componentDidUpdate(prevProps: ReservationListProps) {
-    if (this.props.topDay && prevProps.topDay && prevProps !== this.props) {
-      if (!sameDate(prevProps.topDay, this.props.topDay)) {
-        this.setState({reservations: []},
-          () => this.updateReservations(this.props)
-        );
-      } else {
-        this.updateReservations(this.props);
-      }
+    const topDayChanged = Boolean(this.props.topDay && prevProps.topDay && !sameDate(prevProps.topDay, this.props.topDay));
+    const selectedDayChanged = !sameDate(prevProps.selectedDay, this.props.selectedDay);
+    const itemsChanged = prevProps.items !== this.props.items;
+
+    if (topDayChanged) {
+      this.setState({reservations: []},
+        () => this.updateReservations(this.props)
+      );
+    } else if (selectedDayChanged || itemsChanged) {
+      this.updateReservations(this.props);
     }
   }
 
-  updateDataSource(reservations: DayAgenda[]) {
+  updateDataSource(reservations: ReservationRow[]) {
+    const rowKeys = new Set(reservations.map((row) => row.key));
+    Object.keys(this.heights).forEach((key) => {
+      if (!rowKeys.has(key)) {
+        delete this.heights[key];
+      }
+    });
+
+    this.layoutVersion += 1;
     this.setState({reservations});
   }
 
   updateReservations(props: ReservationListProps) {
     const {selectedDay, showOnlySelectedDayItems} = props;
     const reservations = this.getReservations(props);
-    
+    let scrollOffset: number | undefined;
+    let animated = false;
+
     if (!showOnlySelectedDayItems && this.list && !sameDate(selectedDay, this.selectedDay)) {
-      let scrollPosition = 0;
-      for (let i = 0; i < reservations.scrollPosition; i++) {
-        scrollPosition += this.heights[i] || 0;
+      scrollOffset = this.getOffsetForDay(reservations.reservations, selectedDay);
+      animated = true;
+    } else {
+      const topRow = this.getTopRow(this.state.reservations, this.currentScrollOffset);
+      const nextIndex = findRowIndexByKey(reservations.reservations, topRow?.row.key);
+      if (topRow && nextIndex > -1) {
+        const nextOffset = this.getOffsetForRows(reservations.reservations, nextIndex) + topRow.offsetInRow;
+        if (nextOffset !== this.currentScrollOffset) {
+          scrollOffset = nextOffset;
+        }
       }
-      this.scrollOver = false;
-      this.list?.current?.scrollToOffset({offset: scrollPosition, animated: true});
     }
 
     this.selectedDay = selectedDay;
     this.updateDataSource(reservations.reservations);
+
+    if (scrollOffset !== undefined) {
+      this.currentScrollOffset = scrollOffset;
+      this.scrollOver = false;
+      this.list?.current?.scrollToOffset({offset: scrollOffset, animated});
+    }
   }
 
   getReservationsForDay(iterator: XDate, props: ReservationListProps) {
@@ -147,13 +182,15 @@ class ReservationList extends Component<ReservationListProps, State> {
       return res.map((reservation: AgendaEntry, i: number) => {
         return {
           reservation,
-          date: i ? undefined : day
+          date: i ? undefined : day,
+          day: day.clone()
         };
       });
     } else if (res) {
       return [
         {
-          date: iterator.clone()
+          date: iterator.clone(),
+          day: iterator.clone()
         }
       ];
     } else {
@@ -170,7 +207,7 @@ class ReservationList extends Component<ReservationListProps, State> {
 
     let reservations: DayAgenda[] = [];
     if (this.state.reservations && this.state.reservations.length) {
-      const iterator = this.state.reservations[0].date?.clone();
+      const iterator = (this.state.reservations[0].day ?? this.state.reservations[0].date)?.clone();
       if (iterator) {
         while (iterator.getTime() < selectedDay.getTime()) {
           const res = this.getReservationsForDay(iterator, props);
@@ -205,26 +242,16 @@ class ReservationList extends Component<ReservationListProps, State> {
       }
     }
 
-    return {reservations, scrollPosition};
+    return {reservations: attachRowKeys(reservations), scrollPosition};
   }
 
   onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const yOffset = event.nativeEvent.contentOffset.y;
+    this.currentScrollOffset = yOffset;
     this.props.onScroll?.(yOffset);
 
-    let topRowOffset = 0;
-    let topRow;
-    for (topRow = 0; topRow < this.heights.length; topRow++) {
-      if (topRowOffset + this.heights[topRow] / 2 >= yOffset) {
-        break;
-      }
-      topRowOffset += this.heights[topRow];
-    }
-
-    const row = this.state.reservations[topRow];
-    if (!row) return;
-
-    const day = row.date;
+    const topRow = this.getTopRow(this.state.reservations, yOffset);
+    const day = topRow ? (topRow.row.day ?? topRow.row.date) : undefined;
     if (day) {
       if (!sameDate(day, this.selectedDay) && this.scrollOver) {
         this.selectedDay = day.clone();
@@ -237,8 +264,12 @@ class ReservationList extends Component<ReservationListProps, State> {
     this.scrollOver = true;
   }
 
-  onRowLayoutChange(index: number, event: LayoutChangeEvent) {
-    this.heights[index] = event.nativeEvent.layout.height;
+  onRowLayoutChange(key: string, version: number, event: LayoutChangeEvent) {
+    if (version !== this.layoutVersion) {
+      return;
+    }
+
+    this.heights[key] = event.nativeEvent.layout.height;
   }
 
   onMoveShouldSetResponderCapture = () => {
@@ -246,19 +277,66 @@ class ReservationList extends Component<ReservationListProps, State> {
     return false;
   };
 
+  onScrollBeginDrag = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    this.onListTouch();
+    this.props.onScrollBeginDrag?.(event);
+  };
+
   renderRow = ({item, index}: {item: DayAgenda; index: number}) => {
     const reservationProps = extractReservationProps(this.props);
+    const key = item.key ?? getRowKey(getRowDay(this.state.reservations, index), item.reservation);
+    const version = this.layoutVersion;
 
     return (
-      <View onLayout={this.onRowLayoutChange.bind(this, index)}>
-        <Reservation {...reservationProps} item={item.reservation} date={item.date}/>
+      <View onLayout={this.onRowLayoutChange.bind(this, key, version)}>
+        <Reservation {...reservationProps} item={item.reservation} date={item.date} rowKey={key}/>
       </View>
     );
   };
 
   keyExtractor = (item: DayAgenda, index: number) => {
-    return this.props.reservationsKeyExtractor?.(item, index) || `${item?.reservation?.day}${index}`;
+    return this.props.reservationsKeyExtractor?.(item, index) ||
+      item.key ||
+      getRowKey(getRowDay(this.state.reservations, index), item.reservation);
   };
+
+  getOffsetForRows(reservations: ReservationRow[], endIndex: number) {
+    let offset = 0;
+    for (let i = 0; i < endIndex; i++) {
+      offset += this.getRowHeight(reservations[i]);
+    }
+    return offset;
+  }
+
+  getRowHeight(reservation?: ReservationRow) {
+    if (!reservation) {
+      return 0;
+    }
+
+    const measuredHeight = this.heights[reservation.key];
+    return measuredHeight === undefined ? reservation.reservation?.height ?? 0 : measuredHeight;
+  }
+
+  getOffsetForDay(reservations: ReservationRow[], day?: XDate) {
+    const index = findFirstRowIndexForDay(reservations, day);
+    return index > -1 ? this.getOffsetForRows(reservations, index) : 0;
+  }
+
+  getTopRow(reservations: ReservationRow[], offset: number) {
+    let rowTop = 0;
+    let index = 0;
+
+    for (; index < reservations.length; index++) {
+      const height = this.getRowHeight(reservations[index]);
+      if (rowTop + height / 2 >= offset) {
+        break;
+      }
+      rowTop += height;
+    }
+
+    const row = reservations[index];
+    return row ? {row, offsetInRow: Math.max(0, offset - rowTop)} : undefined;
+  }
 
   render() {
     const {items, selectedDay, theme, style} = this.props;
@@ -286,7 +364,7 @@ class ReservationList extends Component<ReservationListProps, State> {
         refreshControl={this.props.refreshControl}
         refreshing={this.props.refreshing}
         onRefresh={this.props.onRefresh}
-        onScrollBeginDrag={this.props.onScrollBeginDrag}
+        onScrollBeginDrag={this.onScrollBeginDrag}
         onScrollEndDrag={this.props.onScrollEndDrag}
         onMomentumScrollBegin={this.props.onMomentumScrollBegin}
         onMomentumScrollEnd={this.props.onMomentumScrollEnd}

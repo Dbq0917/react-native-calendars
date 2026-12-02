@@ -322,6 +322,10 @@ export default class Agenda extends Component<AgendaProps, State> {
   };
 
   onDayChange = (day: XDate) => {
+    if (sameDate(day, this.state.selectedDay)) {
+      return;
+    }
+
     const withAnimation = sameMonth(day, this.state.selectedDay);
     this.calendar?.current?.scrollToDay(day, this.calendarOffset(), withAnimation);
 

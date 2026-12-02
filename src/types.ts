@@ -112,4 +112,8 @@ export type AgendaSchedule = {
 export interface DayAgenda {
   reservation?: AgendaEntry;
   date?: XDate;
+  /** Date of the day this row belongs to, including rows that are not the first of the day */
+  day?: XDate;
+  /** Stable row key used for layout and scrolling bookkeeping */
+  key?: string;
 }
