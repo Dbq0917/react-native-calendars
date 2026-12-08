@@ -10,6 +10,7 @@ import {page, sameDate, sameMonth} from '../dateutils';
 import constants from '../commons/constants';
 import {useDidUpdate} from '../hooks';
 import {ContextProp} from '../types';
+import {getCachedStyle} from '../styleCache';
 import styleConstructor from './style';
 import Calendar, {CalendarProps} from '../calendar';
 import CalendarListItem from './item';
@@ -120,7 +121,7 @@ const CalendarList = (props: CalendarListProps & ContextProp, ref: any) => {
    */
   const shouldMeasureHeader = useRef(true);
 
-  const style = useRef(styleConstructor(theme));
+  const style = useMemo(() => getCachedStyle(styleConstructor, theme), [theme]);
   const list = useRef<any>();
   const range = useRef(horizontal ? 1 : 3);
   const initialDate = useRef(parseDate(current) || new XDate());
@@ -136,12 +137,12 @@ const CalendarList = (props: CalendarListProps & ContextProp, ref: any) => {
   }, [pastScrollRange, futureScrollRange]);
 
   const staticHeaderStyle = useMemo(() => {
-    return [style.current.staticHeader, headerStyle];
-  }, [headerStyle]);
+    return [style.staticHeader, headerStyle];
+  }, [style, headerStyle]);
 
   const listStyle = useMemo(() => {
-    return [style.current.container, propsStyle];
-  }, [propsStyle]);
+    return [style.container, propsStyle];
+  }, [style, propsStyle]);
 
   const initialDateIndex = useMemo(() => {
     return findIndex(items, function(item) {
@@ -312,7 +313,7 @@ const CalendarList = (props: CalendarListProps & ContextProp, ref: any) => {
   ]);
 
   return (
-    <View style={style.current.flatListContainer} testID={testID}>
+    <View style={style.flatListContainer} testID={testID}>
       <FlatList
         ref={list}
         windowSize={shouldFixRTL ? pastScrollRange + futureScrollRange + 1 : undefined}

@@ -35,3 +35,19 @@ export const useCombinedRefs = (...refs: React.Ref<any>[]) => {
 
   return targetRef;
 };
+
+/**
+ * Returns a stable callback that always invokes the latest `callback` prop.
+ *
+ * This lets memoized day cells keep a stable `onPress` identity (so unrelated
+ * re-renders do not bust `React.memo`) while guaranteeing that a press calls
+ * the most recently passed-in handler instead of a previous frame's closure.
+ */
+export function useLatestCallback<A extends unknown[], R>(callback: ((...args: A) => R) | undefined) {
+  const callbackRef = useRef(callback);
+  callbackRef.current = callback;
+
+  return React.useCallback((...args: A): R | undefined => {
+    return callbackRef.current?.(...args);
+  }, []);
+}

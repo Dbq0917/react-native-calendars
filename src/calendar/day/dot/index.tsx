@@ -1,7 +1,8 @@
-import React, {useRef} from 'react';
+import React, {useMemo} from 'react';
 import {View} from 'react-native';
 import styleConstructor from './style';
 import {Theme} from '../../../types';
+import {getCachedStyle} from '../../../styleCache';
 
 export interface DotProps {
   theme?: Theme;
@@ -14,26 +15,26 @@ export interface DotProps {
 }
 
 const Dot = ({theme, marked, disabled, inactive, color, today, selected}: DotProps) => {
-  const style = useRef(styleConstructor(theme));
-  const dotStyle = [style.current.dot] as object[];
+  const style = useMemo(() => getCachedStyle(styleConstructor, theme), [theme]);
+  const dotStyle = [style.dot] as object[];
 
   if (marked) {
-    dotStyle.push(style.current.visibleDot);
+    dotStyle.push(style.visibleDot);
 
     if (today) {
-      dotStyle.push(style.current.todayDot);
+      dotStyle.push(style.todayDot);
     }
 
     if (disabled) {
-      dotStyle.push(style.current.disabledDot);
+      dotStyle.push(style.disabledDot);
     }
 
     if (inactive) {
-      dotStyle.push(style.current.inactiveDot);
+      dotStyle.push(style.inactiveDot);
     }
 
     if (selected) {
-      dotStyle.push(style.current.selectedDot);
+      dotStyle.push(style.selectedDot);
     }
 
     if (color) {

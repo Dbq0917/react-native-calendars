@@ -6,12 +6,14 @@ import {AccessibilityInfo, View, ViewStyle, StyleProp} from 'react-native';
 // @ts-expect-error
 import GestureRecognizer, {swipeDirections} from 'react-native-swipe-gestures';
 import constants from '../commons/constants';
-import {page, isGTE, isLTE, sameMonth} from '../dateutils';
+import {isGTE, isLTE, sameMonth} from '../dateutils';
 import {xdateToData, parseDate, toMarkingFormat} from '../interface';
 import {getState} from '../day-state-manager';
 import {extractHeaderProps, extractDayProps} from '../componentUpdater';
 import {DateData, Theme, MarkedDates, ContextProp} from '../types';
-import {useDidUpdate} from '../hooks';
+import {useDidUpdate, useLatestCallback} from '../hooks';
+import {getCachedStyle} from '../styleCache';
+import {getMonthGridDates} from './dayGrid';
 import styleConstructor from './style';
 import CalendarHeader, {CalendarHeaderProps} from './header';
 import Day, {DayProps} from './day/index';
@@ -94,9 +96,17 @@ const Calendar = (props: CalendarProps & ContextProp) => {
     style: propsStyle
   } = props;
   const [currentMonth, setCurrentMonth] = useState(current || initialDate ? parseDate(current || initialDate) : new XDate());
-  const style = useRef(styleConstructor(theme));
+  const style = useMemo(() => getCachedStyle(styleConstructor, theme), [theme]);
   const header = useRef();
   const weekNumberMarking = useRef({disabled: true, disableTouchEvent: true});
+  const currentMonthRef = useRef(currentMonth);
+  currentMonthRef.current = currentMonth;
+  const onDayPressRef = useRef(onDayPress);
+  onDayPressRef.current = onDayPress;
+  const onDayLongPressRef = useRef(onDayLongPress);
+  onDayLongPressRef.current = onDayLongPress;
+  const interactionConfigRef = useRef({minDate, maxDate, allowSelectionOutOfRange, disableMonthChange});
+  interactionConfigRef.current = {minDate, maxDate, allowSelectionOutOfRange, disableMonthChange};
 
   useEffect(() => {
     if (initialDate) {
@@ -112,39 +122,44 @@ const Calendar = (props: CalendarProps & ContextProp) => {
   }, [currentMonth]);
 
   const updateMonth = useCallback((newMonth: XDate) => {
-    if (sameMonth(newMonth, currentMonth)) {
+    if (sameMonth(newMonth, currentMonthRef.current)) {
       return;
     }
     setCurrentMonth(newMonth);
-  }, [currentMonth]);
+  }, []);
 
   const addMonth = useCallback((count: number) => {
-    const newMonth = currentMonth.clone().addMonths(count, true);
+    const newMonth = currentMonthRef.current.clone().addMonths(count, true);
     updateMonth(newMonth);
-  }, [currentMonth, updateMonth]);
+  }, [updateMonth]);
 
-  const handleDayInteraction = useCallback((date: DateData, interaction?: (date: DateData) => void) => {
+  const handleDayInteraction = useCallback((date: DateData, kind: 'press' | 'longPress') => {
+    const {minDate: rangeMinDate, maxDate: rangeMaxDate, allowSelectionOutOfRange: allowOutOfRange, disableMonthChange: disableMonthChangeFlag} = interactionConfigRef.current;
     const day = new XDate(date.dateString);
 
-    if (allowSelectionOutOfRange || !(minDate && !isGTE(day, new XDate(minDate))) && !(maxDate && !isLTE(day, new XDate(maxDate)))) {
-      if (!disableMonthChange) {
+    if (allowOutOfRange || !(rangeMinDate && !isGTE(day, new XDate(rangeMinDate))) && !(rangeMaxDate && !isLTE(day, new XDate(rangeMaxDate)))) {
+      if (!disableMonthChangeFlag) {
         updateMonth(day);
       }
-      if (interaction) {
-        interaction(date);
+      if (kind === 'press') {
+        onDayPressRef.current?.(date);
+      } else {
+        onDayLongPressRef.current?.(date);
       }
     }
-  }, [minDate, maxDate, allowSelectionOutOfRange, disableMonthChange, updateMonth]);
+  }, [updateMonth]);
 
-  const _onDayPress = useCallback((date?: DateData) => {
-    if (date)
-    handleDayInteraction(date, onDayPress);
-  }, [handleDayInteraction, onDayPress]);
+  const _onDayPress = useLatestCallback((date?: DateData) => {
+    if (date) {
+      handleDayInteraction(date, 'press');
+    }
+  });
 
-  const onLongPressDay = useCallback((date?: DateData) => {
-    if (date)
-    handleDayInteraction(date, onDayLongPress);
-  }, [handleDayInteraction, onDayLongPress]);
+  const onLongPressDay = useLatestCallback((date?: DateData) => {
+    if (date) {
+      handleDayInteraction(date, 'longPress');
+    }
+  });
 
   const onSwipeLeft = useCallback(() => {
     // @ts-expect-error
@@ -174,7 +189,7 @@ const Calendar = (props: CalendarProps & ContextProp) => {
 
   const renderWeekNumber = (weekNumber: number) => {
     return (
-      <View style={style.current.dayContainer} key={`week-container-${weekNumber}`}>
+      <View style={style.dayContainer} key={`week-container-${weekNumber}`}>
         <BasicDay
           key={`week-${weekNumber}`}
           marking={weekNumberMarking.current}
@@ -188,17 +203,17 @@ const Calendar = (props: CalendarProps & ContextProp) => {
     );
   };
 
-  const renderDay = (day: XDate, id: number) => {
+  const dayProps = extractDayProps(props);
+  const disableDaySelection = isEmpty(props.context);
+
+  const renderDay = (dateString: string, id: number) => {
+    const day = new XDate(dateString);
     if (!sameMonth(day, currentMonth) && hideExtraDays) {
-      return <View key={id} style={style.current.emptyDayContainer}/>;
+      return <View key={id} style={style.emptyDayContainer}/>;
     }
 
-    const dayProps = extractDayProps(props);
-    const dateString = toMarkingFormat(day);
-    const disableDaySelection = isEmpty(props.context);
-
     return (
-      <View style={style.current.dayContainer} key={id}>
+      <View style={style.dayContainer} key={id}>
         <Day
           {...dayProps}
           testID={`${testID}.day_${dateString}`}
@@ -212,19 +227,19 @@ const Calendar = (props: CalendarProps & ContextProp) => {
     );
   };
 
-  const renderWeek = (days: XDate[], id: number) => {
+  const renderWeek = (days: string[], id: number) => {
     const week: JSX.Element[] = [];
 
-    days.forEach((day: XDate, id2: number) => {
-      week.push(renderDay(day, id2));
+    days.forEach((dateString: string, id2: number) => {
+      week.push(renderDay(dateString, id2));
     }, this);
 
     if (props.showWeekNumbers) {
-      week.unshift(renderWeekNumber(days[days.length - 1].getWeek()));
+      week.unshift(renderWeekNumber(new XDate(days[days.length - 1]).getWeek()));
     }
 
     return (
-      <View style={style.current.week} key={id}>
+      <View style={style.week} key={id}>
         {week}
       </View>
     );
@@ -232,14 +247,14 @@ const Calendar = (props: CalendarProps & ContextProp) => {
 
   const renderMonth = () => {
     const shouldShowSixWeeks = showSixWeeks && !hideExtraDays;
-    const days = page(currentMonth, firstDay, shouldShowSixWeeks);
+    const days = getMonthGridDates(currentMonth, firstDay, shouldShowSixWeeks);
     const weeks: JSX.Element[] = [];
 
-    while (days.length) {
-      weeks.push(renderWeek(days.splice(0, 7), weeks.length));
+    for (let offset = 0; offset < days.length; offset += 7) {
+      weeks.push(renderWeek(days.slice(offset, offset + 7), weeks.length));
     }
 
-    return <View style={style.current.monthView}>{weeks}</View>;
+    return <View style={style.monthView}>{weeks}</View>;
   };
 
   const shouldDisplayIndicator = useMemo(() => {
@@ -280,7 +295,7 @@ const Calendar = (props: CalendarProps & ContextProp) => {
   return (
     <GestureComponent {...gestureProps} testID={`${testID}.container`}>
       <View
-        style={[style.current.container, propsStyle]}
+        style={[style.container, propsStyle]}
         testID={testID}
         accessibilityElementsHidden={accessibilityElementsHidden} // iOS
         importantForAccessibility={importantForAccessibility} // Android
