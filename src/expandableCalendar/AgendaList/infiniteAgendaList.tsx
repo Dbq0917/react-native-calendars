@@ -4,25 +4,20 @@ import isUndefined from 'lodash/isUndefined';
 import debounce from 'lodash/debounce';
 import InfiniteList from '../../infinite-list';
 
-import XDate from 'xdate';
-
-import React, {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useContext, useEffect, useMemo, useRef} from 'react';
 import {
   DefaultSectionT,
   SectionListData
 } from 'react-native';
 
 import {useDidUpdate} from '../../hooks';
-import {getMoment} from '../../momentResolver';
-import {isGTE, isToday} from '../../dateutils';
-import {getDefaultLocale} from '../../services';
-import {UpdateSources, todayString} from '../commons';
+import {UpdateSources} from '../commons';
 import styleConstructor from '../style';
 import Context from '../Context';
 import constants from '../../commons/constants';
-import {parseDate} from '../../interface';
 import {LayoutProvider} from 'recyclerlistview/dist/reactnative/core/dependencies/LayoutProvider';
 import {AgendaSectionHeader, AgendaListProps} from './commons';
+import {buildSectionsIndex, findNextSectionDataIndex, findSectionDataIndex, formatSectionTitle} from './sectionsIndex';
 
 /**
  * @description: AgendaList component that use InfiniteList to improve performance
@@ -55,16 +50,15 @@ const InfiniteAgendaList = ({
   const _topSection = useRef(sections[0]?.title);
   const didScroll = useRef(false);
   const sectionScroll = useRef(false);
-  const [data, setData] = useState([] as any[]);
-  const dataRef = useRef(data);
+  const dataRef = useRef<any[]>([]);
+
+  // Landing points and flattened layout are computed once per sections array,
+  // so tapping a day and spreading a whole year of events stay O(1)/O(n)
+  const sectionsIndex = useMemo(() => buildSectionsIndex(sections), [sections]);
+  const data = sectionsIndex.data;
+  dataRef.current = data;
 
   useEffect(() => {
-    const items = sections.reduce((acc: any, cur: any) => {
-      return [...acc, {title: cur.title, isTitle: true}, ...cur.data];
-    }, []);
-    setData(items);
-    dataRef.current = items;
-
     if (date !== _topSection.current) {
       setTimeout(() => {
         scrollToSection(date);
@@ -79,57 +73,19 @@ const InfiniteAgendaList = ({
     }
   }, [date]);
 
-  const getSectionIndex = (date: string) => {
-    let dataIndex = 0;
-
-    for (let i = 0; i < sections.length; i++) {
-      if (sections[i].title === date) {
-        return dataIndex;
-      }
-      dataIndex += sections[i].data.length + 1;
-    }
-  };
-
-  const getNextSectionIndex = (date: string) => {
-    const cur = new XDate(date);
-    let dataIndex = 0;
-
-    for (let i = 0; i < sections.length; i++) {
-      const titleDate = parseDate(sections[i].title);
-      if (isGTE(titleDate, cur)) {
-        return dataIndex;
-      }
-      dataIndex += sections[i].data.length + 1;
-    }
-  };
+  // Formatted titles are cached per raw title string; the cache is dropped
+  // whenever sections or the formatting props change so new data is re-rendered
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const titleFormatCache = useMemo(() => new Map<string, string>(), [sections, dayFormatter, dayFormat, useMoment]);
 
   const getSectionTitle = useCallback((title: string) => {
-    if (!title) return;
-
-    let sectionTitle = title;
-
-    if (dayFormatter) {
-      sectionTitle = dayFormatter(title);
-    } else if (dayFormat) {
-      if (useMoment) {
-        const moment = getMoment();
-        sectionTitle = moment(title).format(dayFormat);
-      } else {
-        sectionTitle = new XDate(title).toString(dayFormat);
-      }
-    }
-
-    if (markToday) {
-      const string = getDefaultLocale().today || todayString;
-      const today = isToday(title);
-      sectionTitle = today ? `${string}, ${sectionTitle}` : sectionTitle;
-    }
-
-    return sectionTitle;
-  }, []);
+    return formatSectionTitle(title, {dayFormatter, dayFormat, useMoment, markToday}, titleFormatCache);
+  }, [dayFormatter, dayFormat, useMoment, markToday, titleFormatCache]);
 
   const scrollToSection = useCallback(debounce((requestedDate) => {
-    const sectionIndex = scrollToNextEvent ? getNextSectionIndex(requestedDate) : getSectionIndex(requestedDate);
+    const sectionIndex = scrollToNextEvent ?
+      findNextSectionDataIndex(sectionsIndex, requestedDate) :
+      findSectionDataIndex(sectionsIndex, requestedDate);
     if (isUndefined(sectionIndex)) {
       return;
     }
@@ -145,7 +101,7 @@ const InfiniteAgendaList = ({
         _onMomentumScrollEnd(); // the RecyclerListView doesn't trigger onMomentumScrollEnd when calling scrollToSection
       }, 500);
     }
-  }, 1000, {leading: true, trailing: true}), [sections]);
+  }, 1000, {leading: true, trailing: true}), [sectionsIndex, scrollToNextEvent]);
 
   const layoutProvider = useMemo(
     () => new LayoutProvider(
@@ -222,7 +178,7 @@ const InfiniteAgendaList = ({
 
     const headerTitle = getSectionTitle(title);
     return <AgendaSectionHeader title={headerTitle} style={headerTextStyle}/>;
-  }, [headerTextStyle]);
+  }, [headerTextStyle, renderSectionHeader, getSectionTitle]);
 
   const _renderItem = useCallback((_type: any, item: any) => {
     if (item?.isTitle) {
